@@ -1,5 +1,7 @@
 # keyrelay
 
+[![Go Version](https://img.shields.io/badge/Go-1.23-00ADD8?logo=go)](https://go.dev) [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) [![Deps](https://img.shields.io/badge/dependencies-none-blue)](#特性v01)
+
 Self-hosted API key relay：一客户 = 一条原厂 key + 一把 virtual key，原厂 key 永不离开本服务器。
 单二进制、零第三方依赖（Go stdlib only）、MIT。
 
@@ -92,6 +94,19 @@ v0.1 ✅ 透传+鉴权+白名单+预算+JSONL账本+admin查询
 v0.2      按天/按客户聚合CLI（keyrelay stats）、prometheus /metrics、syslog
 v0.3      多协议插座（protocol 字段 + openai /v1/chat/completions 透传）
 v1.0      跑通 ≥3 个真实客户 + 一轮全链路演练后转正
+```
+
+## 项目结构
+
+```
+keyrelay/
+├── main.go                    全部核心（鉴权/换钥/SSE透传/记账/预算/admin）
+├── go.mod                     零依赖
+├── keyrelay.json.example      配置样例
+├── Dockerfile                 多阶段构建（静态二进制 + alpine + CA）
+├── docker-compose.yml         岗亭部署（只绑 127.0.0.1 / tailnet）
+├── deploy/nginx-keyrelay.conf shaizi-nginx TLS 反代段（SSE 保命三行）
+└── README.md / LICENSE
 ```
 
 ## 已知取舍
