@@ -1,0 +1,41 @@
+{
+  "addr": "127.0.0.1:8443",
+  "ledger_dir": "./ledger",
+  "trust_proxy": false,
+  "admin_token": "CHANGE_ME_admin",
+  "tls": { "cert": "", "key": "" },
+  "prices_usd_per_mtok": {
+    "input": 3.0,
+    "output": 15.0,
+    "cache_read": 0.30,
+    "cache_creation": 3.75
+  },
+  "upstreams": [
+    {
+      "name": "anthropic-alice",
+      "base_url": "https://api.anthropic.com",
+      "api_key_env": "KR_ALICE_REAL_KEY"
+    },
+    {
+      "name": "anthropic-bob",
+      "base_url": "https://api.anthropic.com",
+      "api_key_env": "KR_BOB_REAL_KEY"
+    }
+  ],
+  "keys": [
+    {
+      "token": "sk-relay-alice-CHANGE_ME",
+      "upstream": "anthropic-alice",
+      "customer": "alice",
+      "allow_cidrs": ["100.64.0.0/10", "127.0.0.1/32"],
+      "daily_budget_usd": 20
+    },
+    {
+      "token": "sk-relay-bob-CHANGE_ME",
+      "upstream": "anthropic-bob",
+      "customer": "bob",
+      "allow_cidrs": ["100.64.0.0/10", "127.0.0.1/32"],
+      "daily_budget_usd": 10
+    }
+  ]
+}
