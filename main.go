@@ -564,14 +564,28 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	rly := &relay{
 		cfg: cfg, keys: map[string]*relayKey{}, led: led, log: logger,
-		client: &http.Client{Transport: &http.Transport{
-			MaxIdleConns:          256,
-			MaxIdleConnsPerHost:   128,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-			ResponseHeaderTimeout: 5 * time.Minute, // 无全局超时：长流式靠客户端 ctx 取消
-		}},
+		client: &http.Client{
+			// 安全加固：跟随重定向时，钥匙绝不跨界——
+			// 跨 host 的重定向请求剥掉 X-Api-Key/Authorization，最多3跳否则原样回给客户端
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 3 {
+					return http.ErrUseLastResponse
+				}
+				if req.URL.Host != via[0].URL.Host {
+					req.Header.Del("X-Api-Key")
+					req.Header.Del("Authorization")
+				}
+				return nil
+			},
+			Transport: &http.Transport{
+				MaxIdleConns:          256,
+				MaxIdleConnsPerHost:   128,
+				IdleConnTimeout:       90 * time.Second,
+				TLSHandshakeTimeout:   10 * time.Second,
+				ExpectContinueTimeout: 1 * time.Second,
+				ResponseHeaderTimeout: 5 * time.Minute, // 无全局超时：长流式靠客户端 ctx 取消
+			},
+		},
 	}
 	if err := build(rly, cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "keyrelay:", err)
