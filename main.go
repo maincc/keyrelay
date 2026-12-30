@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -37,6 +38,11 @@ type UpstreamCfg struct {
 	Name      string `json:"name"`
 	BaseURL   string `json:"base_url"` // e.g. https://api.anthropic.com
 	APIKeyEnv string `json:"api_key_env"`
+	// AuthStyle: "api_key"（默认，发 X-Api-Key）| "bearer"（订阅号 OAuth token，发 Authorization: Bearer）
+	AuthStyle string `json:"auth_style"`
+	// Proxy：该上游的出口绑定（换脸插座），如 socks5://127.0.0.1:1080
+	// ——订阅 token 必须指到"该账号住宅线"的隧道，空=网关自己出
+	Proxy string `json:"proxy"`
 }
 
 type KeyCfg struct {
@@ -91,9 +97,11 @@ func loadConfig(path string) (*Config, error) {
 // ---------- 运行时结构 ----------
 
 type upstream struct {
-	name   string
-	base   string // 去尾斜杠
-	apiKey string
+	name      string
+	base      string // 去尾斜杠
+	apiKey    string
+	authStyle string // api_key | bearer
+	client    *http.Client
 }
 
 type relayKey struct {
@@ -103,11 +111,10 @@ type relayKey struct {
 }
 
 type relay struct {
-	cfg    *Config
-	keys   map[string]*relayKey
-	client *http.Client
-	led    *Ledger
-	log    *slog.Logger
+	cfg  *Config
+	keys map[string]*relayKey
+	led  *Ledger
+	log  *slog.Logger
 }
 
 // ---------- 用量与记账 ----------
@@ -463,10 +470,15 @@ func (rly *relay) handleRelay(w http.ResponseWriter, req *http.Request) {
 			upReq.Header.Add(name, v)
 		}
 	}
-	upReq.Header.Set("X-Api-Key", k.up.apiKey) // ★ 全场唯一一次改写
+	upReq.Header.Del("Authorization")
+	if k.up.authStyle == "bearer" {
+		upReq.Header.Set("Authorization", "Bearer "+k.up.apiKey) // 订阅号 OAuth token
+	} else {
+		upReq.Header.Set("X-Api-Key", k.up.apiKey) // ★ 全场唯一一次改写
+	}
 	upReq.ContentLength = int64(len(body))
 
-	resp, err := rly.client.Do(upReq)
+	resp, err := k.up.client.Do(upReq)
 	if err != nil {
 		rly.log.Error("upstream", "err", err, "key", k.cfg.Customer)
 		apiErr(w, http.StatusBadGateway, "api_error", "upstream unreachable")
@@ -512,6 +524,38 @@ func (rly *relay) handleAdmin(w http.ResponseWriter, req *http.Request) {
 
 // ---------- 装配 ----------
 
+func newUpstreamClient(proxyURL string) (*http.Client, error) {
+	tr := &http.Transport{
+		MaxIdleConns:          64,
+		MaxIdleConnsPerHost:   32,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Minute, // 无全局超时：长流式靠客户端 ctx 取消
+	}
+	if proxyURL != "" {
+		u, err := url.Parse(proxyURL) // socks5:// / http://
+		if err != nil {
+			return nil, fmt.Errorf("bad proxy %q: %w", proxyURL, err)
+		}
+		tr.Proxy = http.ProxyURL(u)
+	}
+	return &http.Client{
+		// 安全加固：跟随重定向时，钥匙绝不跨界
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return http.ErrUseLastResponse
+			}
+			if req.URL.Host != via[0].URL.Host {
+				req.Header.Del("X-Api-Key")
+				req.Header.Del("Authorization")
+			}
+			return nil
+		},
+		Transport: tr,
+	}, nil
+}
+
 func build(rly *relay, cfg *Config) error {
 	ups := map[string]*upstream{}
 	for _, uc := range cfg.Upstreams {
@@ -519,7 +563,18 @@ func build(rly *relay, cfg *Config) error {
 		if key == "" {
 			return fmt.Errorf("upstream %q: env %s is empty", uc.Name, uc.APIKeyEnv)
 		}
-		ups[uc.Name] = &upstream{name: uc.Name, base: strings.TrimRight(uc.BaseURL, "/"), apiKey: key}
+		style := uc.AuthStyle
+		if style == "" {
+			style = "api_key"
+		}
+		if style != "api_key" && style != "bearer" {
+			return fmt.Errorf("upstream %q: auth_style must be api_key|bearer, got %q", uc.Name, style)
+		}
+		cli, err := newUpstreamClient(uc.Proxy)
+		if err != nil {
+			return fmt.Errorf("upstream %q: %w", uc.Name, err)
+		}
+		ups[uc.Name] = &upstream{name: uc.Name, base: strings.TrimRight(uc.BaseURL, "/"), apiKey: key, authStyle: style, client: cli}
 	}
 	for _, kc := range cfg.Keys {
 		up, ok := ups[kc.Upstream]
@@ -562,31 +617,7 @@ func main() {
 		os.Exit(1)
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	rly := &relay{
-		cfg: cfg, keys: map[string]*relayKey{}, led: led, log: logger,
-		client: &http.Client{
-			// 安全加固：跟随重定向时，钥匙绝不跨界——
-			// 跨 host 的重定向请求剥掉 X-Api-Key/Authorization，最多3跳否则原样回给客户端
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 3 {
-					return http.ErrUseLastResponse
-				}
-				if req.URL.Host != via[0].URL.Host {
-					req.Header.Del("X-Api-Key")
-					req.Header.Del("Authorization")
-				}
-				return nil
-			},
-			Transport: &http.Transport{
-				MaxIdleConns:          256,
-				MaxIdleConnsPerHost:   128,
-				IdleConnTimeout:       90 * time.Second,
-				TLSHandshakeTimeout:   10 * time.Second,
-				ExpectContinueTimeout: 1 * time.Second,
-				ResponseHeaderTimeout: 5 * time.Minute, // 无全局超时：长流式靠客户端 ctx 取消
-			},
-		},
-	}
+	rly := &relay{cfg: cfg, keys: map[string]*relayKey{}, led: led, log: logger}
 	if err := build(rly, cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "keyrelay:", err)
 		os.Exit(1)

@@ -12,27 +12,31 @@
   },
   "upstreams": [
     {
-      "name": "anthropic-alice",
+      "name": "alice-max",
       "base_url": "https://api.anthropic.com",
-      "api_key_env": "KR_ALICE_REAL_KEY"
+      "api_key_env": "KR_ALICE_TOKEN",
+      "auth_style": "bearer",
+      "proxy": "socks5://127.0.0.1:11080"
     },
     {
-      "name": "anthropic-bob",
+      "name": "bob-api",
       "base_url": "https://api.anthropic.com",
-      "api_key_env": "KR_BOB_REAL_KEY"
+      "api_key_env": "KR_BOB_REAL_KEY",
+      "auth_style": "api_key",
+      "proxy": ""
     }
   ],
   "keys": [
     {
       "token": "sk-relay-alice-CHANGE_ME",
-      "upstream": "anthropic-alice",
+      "upstream": "alice-max",
       "customer": "alice",
       "allow_cidrs": ["100.64.0.0/10", "127.0.0.1/32"],
       "daily_budget_usd": 20
     },
     {
       "token": "sk-relay-bob-CHANGE_ME",
-      "upstream": "anthropic-bob",
+      "upstream": "bob-api",
       "customer": "bob",
       "allow_cidrs": ["100.64.0.0/10", "127.0.0.1/32"],
       "daily_budget_usd": 10

@@ -77,7 +77,9 @@ admin 面再小也别赌。官方网关文档同样点名 CGNAT 100.64/10 属可
 | `trust_proxy` | 仅当置于自家 nginx 之后设 true（采信 XFF 首段） |
 | `admin_token` | 查询后台用；留空 = /admin/usage 直接 404 |
 | `prices_usd_per_mtok` | 四类 token 单价（表里是 Sonnet 示例价，换模型改这里） |
-| `upstreams[].api_key_env` | 真KEY的环境变量名——配置文件里永远不出现真值 |
+| `upstreams[].api_key_env` | 真KEY/token 的环境变量名——配置文件里永远不出现真值 |
+| `upstreams[].auth_style` | `api_key`（默认，Console 充值 key）/ `bearer`（订阅号 `claude setup-token` 长效 token） |
+| `upstreams[].proxy` | 出口绑定（换脸插座）：`socks5://…` / `http://…`，订阅 token 必填——指向该账号住宅线的隧道；空=网关自己出 |
 | `keys[].allow_cidrs` | 该假KEY允许的**来源**网段（客户租机的 tailnet IP） |
 | `keys[].daily_budget_usd` | 日预算，跨日自动归零；0=不限 |
 
@@ -107,6 +109,19 @@ keyrelay/
 ├── docker-compose.yml         岗亭部署（只绑 127.0.0.1 / tailnet）
 ├── deploy/nginx-keyrelay.conf shaizi-nginx TLS 反代段（SSE 保命三行）
 └── README.md / LICENSE
+```
+
+## 订阅号（token）模式部署要点
+
+```
+1. token 生产：老板的 Pro/Max 账号 → 在该客户的澳洲租机(经由tailnet)上
+   claude login && claude setup-token → 长效token拷回岗亭 .env → 清租机登录态
+   （登录与生成都发生在住宅线上，账号画像与出口天然一致）
+2. 出口绑定：岗亭到每台 mini 拉一条动态 socks 隧道（systemd 常驻）：
+   ssh -N -D 127.0.0.1:11080 admin@100.64.x.x   # 每mini一口，AKA免装软件
+   keyrelay 里该账号的 upstream 指 proxy=socks5://127.0.0.1:11080
+3. 铁律：一账号=一客户=一条住宅线，绝不混用；token 约一年期，到期重跑 setup-token
+4. 限速即护身：daily_budget_usd + 监控 429 —— 订阅号被风控的头号诱因是 24/7 机器节奏
 ```
 
 ## 已知取舍
