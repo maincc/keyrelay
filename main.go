@@ -127,10 +127,12 @@ type usage struct {
 }
 
 type usageJSON struct {
-	InputTokens              int `json:"input_tokens"`
-	OutputTokens             int `json:"output_tokens"`
+	InputTokens              int `json:"input_tokens"`          // Anthropic
+	OutputTokens             int `json:"output_tokens"`         //
 	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	PromptTokens             int `json:"prompt_tokens"`         // OpenAI格式（DeepSeek等）
+	CompletionTokens         int `json:"completion_tokens"`     //
 }
 
 func (u *usage) absorb(x *usageJSON) {
@@ -141,8 +143,14 @@ func (u *usage) absorb(x *usageJSON) {
 	if x.InputTokens > u.Input {
 		u.Input = x.InputTokens
 	}
+	if x.PromptTokens > u.Input {
+		u.Input = x.PromptTokens
+	}
 	if x.OutputTokens > u.Output {
 		u.Output = x.OutputTokens
+	}
+	if x.CompletionTokens > u.Output {
+		u.Output = x.CompletionTokens
 	}
 	if x.CacheReadInputTokens > u.CacheRead {
 		u.CacheRead = x.CacheReadInputTokens
@@ -178,6 +186,9 @@ func (u *usage) feedLine(line []byte) {
 			u.absorb(ev.Message.Usage)
 		}
 	case "message_delta":
+		u.absorb(ev.Usage)
+	default:
+		// OpenAI格式流：最后一个data块携带usage（客户端需带stream_options.include_usage）
 		u.absorb(ev.Usage)
 	}
 }
